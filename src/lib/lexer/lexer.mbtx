@@ -1,0 +1,209 @@
+{
+pub suberror LexError {
+  EndOfInput
+  UnexpectedEndOfFile
+  InvalidEscape
+  InvalidUnicode
+}
+
+pub enum Token {
+  EOF
+  LBRACE      // {
+  RBRACE      // }
+  LBRACKET    // [
+  RBRACKET    // ]
+  COMMA       // ,
+  COLON       // :
+  STRING(String)
+  NUMBER(String)
+  TRUE
+  FALSE
+  NULL
+} derive(Show)
+}
+
+// 主 token 函数
+rule token[T : @lexbuf.IStringLexbuf](lexbuf : T) -> Token raise LexError {
+  parse {
+    // 空白字符，跳过
+    [' ' '\t' '\r' '\n']+ => { token(lexbuf) }
+    
+    // 左花括号
+    '{' => { LBRACE }
+    
+    // 右花括号
+    '}' => { RBRACE }
+    
+    // 左方括号
+    '[' => { LBRACKET }
+    
+    // 右方括号
+    ']' => { RBRACKET }
+    
+    // 逗号
+    ',' => { COMMA }
+    
+    // 冒号
+    ':' => { COLON }
+    
+    // true
+    "true" => { TRUE }
+    
+    // false
+    "false" => { FALSE }
+    
+    // null
+    "null" => { NULL }
+    
+    // 字符串（双引号）
+    '"' => {
+      let buf = StringBuilder::new()
+      read_string(buf, lexbuf)
+      STRING(buf.to_string())
+    }
+    
+    // 数字
+    (['0'-'9']+ ('.' ['0'-'9']+)? (['e' 'E'] ['+' '-']? ['0'-'9']+)?) as num => {
+      NUMBER(num)
+    }
+    
+    // 负号开头的数字
+    '-' (['0'-'9']+ ('.' ['0'-'9']+)? (['e' 'E'] ['+' '-']? ['0'-'9']+)?) as num => {
+      NUMBER("-" + num)
+    }
+    
+    // EOF
+    "" => { EOF }
+    
+    // 其他字符，报错
+    _ => { raise(UnexpectedEndOfFile) }
+  }
+}
+
+// 读取字符串内容
+rule read_string[T : @lexbuf.IStringLexbuf](buf : StringBuilder, lexbuf : T) -> Unit raise LexError {
+  parse {
+    '"' => { () }
+    '\\' => {
+      read_escape(buf, lexbuf)
+      read_string(buf, lexbuf)
+    }
+    (_ \ ['"' '\\'])+ as text => {
+      buf.write_string(text)
+      read_string(buf, lexbuf)
+    }
+    _ as c => {
+      buf.write_char(c)
+      read_string(buf, lexbuf)
+    }
+    "" => { raise(UnexpectedEndOfFile) }
+  }
+}
+
+// 读取转义字符
+rule read_escape[T : @lexbuf.IStringLexbuf](buf : StringBuilder, lexbuf : T) -> Unit raise LexError {
+  parse {
+    '"' => { buf.write_char('"') }
+    '\\' => { buf.write_char('\\') }
+    '/' => { buf.write_char('/') }
+    'b' => { buf.write_char('\b') }
+    'f' => { buf.write_char('\f') }
+    'n' => { buf.write_char('\n') }
+    'r' => { buf.write_char('\r') }
+    't' => { buf.write_char('\t') }
+    'u' => {
+      // Unicode 转义序列 \uXXXX
+      let hex1 = read_hex_digit(lexbuf)
+      let hex2 = read_hex_digit(lexbuf)
+      let hex3 = read_hex_digit(lexbuf)
+      let hex4 = read_hex_digit(lexbuf)
+      let code = hex1 * 4096 + hex2 * 256 + hex3 * 16 + hex4
+      buf.write_char(code.unsafe_to_char())
+    }
+    _ => { raise(InvalidEscape) }
+  }
+}
+
+// 读取十六进制数字
+rule read_hex_digit[T : @lexbuf.IStringLexbuf](lexbuf : T) -> Int raise LexError {
+  parse {
+    ['0'-'9'] as c => {
+      let code = c.unsafe_to_char().to_int()
+      code - '0'.to_int()
+    }
+    ['a'-'f'] as c => {
+      let code = c.unsafe_to_char().to_int()
+      code - 'a'.to_int() + 10
+    }
+    ['A'-'F'] as c => {
+      let code = c.unsafe_to_char().to_int()
+      code - 'A'.to_int() + 10
+    }
+    _ => { raise(InvalidEscape) }
+  }
+}
+
+{
+///|
+/// 将 lexer.Token 转换为 parser.Token
+///|
+fn convert_token(lex_token : Token) -> @parser.Token {
+  match lex_token {
+    EOF => @parser.EOF
+    LBRACE => @parser.LBRACE
+    RBRACE => @parser.RBRACE
+    LBRACKET => @parser.LBRACKET
+    RBRACKET => @parser.RBRACKET
+    COMMA => @parser.COMMA
+    COLON => @parser.COLON
+    STRING(s) => @parser.STRING(s)
+    NUMBER(n) => @parser.NUMBER(n)
+    TRUE => @parser.TRUE
+    FALSE => @parser.FALSE
+    NULL => @parser.NULL
+  }
+}
+
+///|
+/// 主 tokenize 函数
+///|
+pub fn tokenize(
+  input : String
+) -> Array[(@parser.Token, Int, Int)] {
+  let tokens : Array[(@parser.Token, Int, Int)] = []
+  let lexbuf = @lexbuf.StringLexbuf::from_string(input)
+  let mut done = false
+  
+  while !done {
+    try {
+      let start_pos = lexbuf.curr_pos()
+      let lex_token = token(lexbuf)
+      let end_pos = lexbuf.curr_pos()
+      
+      let parser_token = convert_token(lex_token)
+      
+      match parser_token {
+        @parser.EOF => {
+          tokens.push((parser_token, start_pos, end_pos))
+          done = true
+        }
+        _ => {
+          tokens.push((parser_token, start_pos, end_pos))
+        }
+      }
+    } catch {
+      EndOfInput => {
+        tokens.push((@parser.EOF, lexbuf.curr_pos(), lexbuf.curr_pos()))
+        done = true
+      }
+      _ => {
+        tokens.push((@parser.EOF, lexbuf.curr_pos(), lexbuf.curr_pos()))
+        done = true
+      }
+    }
+  } else {
+    tokens
+  }
+}
+}
+

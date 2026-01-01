@@ -1,0 +1,13 @@
+{
+  "is-main": false,
+  "import": [
+    "fgeygfe/json_parser/lib/ast"
+  ],
+  "pre-build": [
+    {
+      "command": "node /Users/Zhuanz2/repo/mbt/moonyacc/boot/moonyacc.cjs $input --input-mode pull -o $output",
+      "input": "parser.mbty",
+      "output": "parser.mbt"
+    }
+  ]
+}

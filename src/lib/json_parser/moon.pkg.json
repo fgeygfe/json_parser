@@ -1,0 +1,7 @@
+{
+  "import": [
+    "fgeygfe/json_parser/lib/ast",
+    "fgeygfe/json_parser/lib/lexer",
+    "fgeygfe/json_parser/lib/parser"
+  ]
+}
